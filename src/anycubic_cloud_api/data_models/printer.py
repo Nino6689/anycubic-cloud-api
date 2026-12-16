@@ -898,6 +898,42 @@ class AnycubicPrinter:
         self._set_external_shelves(data.get('external_shelves'))
         self._set_multi_color_box(data.get('multi_color_box'))
 
+    def update_from_printer_list_json(self, data: dict[str, Any] | None) -> bool:
+        """Take every ACE unit from this printer's row in the account's list.
+
+        A printer's own record names only its first unit. On a Kobra 4 with
+        two ACE 2 Pro, `multi_color_box` there is that one box, while the row
+        for the same printer in the printer list carries both, each with its
+        loaded slot, humidity and reels as they are now (hass-anycubic #51).
+
+        So without this the second unit was only ever known from an MQTT
+        report: absent where MQTT is not used, and never refreshed where it
+        is. Returns whether the row had units to take.
+        """
+        if not isinstance(data, dict) or str(self._id) != str(data.get('id')):
+            return False
+
+        boxes = data.get('multi_color_box')
+
+        if not isinstance(boxes, list) or not boxes:
+            return False
+
+        known_boxes = self._multi_color_box
+        had_error = self._initialisation_error
+
+        try:
+            self._set_multi_color_box(boxes)
+        except Exception:  # noqa: BLE001 - a row that can't be read changes nothing
+            self._multi_color_box = None
+
+        if self._multi_color_box is None:
+            # An unreadable row is not a statement that the units have gone.
+            self._multi_color_box = known_boxes
+            self._initialisation_error = had_error
+            return False
+
+        return True
+
     def _check_latest_project_id_valid(
         self,
         incoming_project_id: int,
@@ -1522,7 +1558,27 @@ class AnycubicPrinter:
             box = boxes[unit - 1]
 
         if channel <= len(box.slots):
-            box.set_slot_loaded(channel - 1)
+            self._set_box_slot_loaded(box, channel - 1)
+
+    def _set_box_slot_loaded(self, box: AnycubicMultiColorBox, loaded_slot: int) -> None:
+        """Note the slot a unit says it has loaded, and what that says of the rest.
+
+        Every ACE on a printer feeds the one nozzle, so a unit loading a slot
+        means no other unit has one loaded, whether or not it says so itself.
+        Left unsaid, two units both read as loaded, and there was no telling
+        which of them a print was drawing from (hass-anycubic #51).
+
+        A printer with a feeder of its own is left alone: what a Kobra X
+        reports for its feeder beside an ACE is not yet known well enough.
+        """
+        box.set_slot_loaded(loaded_slot)
+
+        if box.loaded_slot < 0 or self._machine_type in _PRINTERS_WITH_OWN_FEEDER:
+            return
+
+        for other in self._multi_color_box or []:
+            if other is not box and other.loaded_slot >= 0:
+                other.set_slot_loaded(-1)
 
     def _apply_print_progress(
         self,
@@ -1618,7 +1674,7 @@ class AnycubicPrinter:
                 return
 
             assert self._multi_color_box
-            self._multi_color_box[box_id].set_slot_loaded(loaded_slot)
+            self._set_box_slot_loaded(self._multi_color_box[box_id], loaded_slot)
             return
         elif action in ['autoUpdateDryStatus', 'setDry'] and state == 'success':
             data = payload['data']['multi_color_box']
@@ -1647,7 +1703,7 @@ class AnycubicPrinter:
                 loaded_slot = int(box['loaded_slot'])
 
                 assert self._multi_color_box
-                self._multi_color_box[box_id].set_slot_loaded(loaded_slot)
+                self._set_box_slot_loaded(self._multi_color_box[box_id], loaded_slot)
                 self._multi_color_box[box_id].set_feed_status(box['feed_status'])
             return
         elif action == 'setAutoFeed' and state == 'done':
@@ -1687,18 +1743,22 @@ class AnycubicPrinter:
     def _apply_current_filament(self, current_filament: Any) -> None:
         """Follow the printer's own "<box>-<slot>" reading, where the box is certain.
 
-        Only with a single box: which list entry the printer's box number
-        means beside an ACE is not confirmed (#33). An empty reading is a
-        retract for calibration or wiping, not a change of slot, so the last
-        slot is kept.
+        With a single box it can only mean that box. With several ACE units
+        and nothing else, the box number is the unit's place in the list. On
+        a printer with a feeder of its own the reading is left alone: which
+        list entry its box number means beside an ACE is not confirmed (#33).
+        An empty reading is a retract for calibration or wiping, not a change
+        of slot, so the last slot is kept.
         """
         boxes = self._multi_color_box
-        if not isinstance(current_filament, str) or not boxes or len(boxes) != 1:
+        if not isinstance(current_filament, str) or not boxes:
+            return
+        if len(boxes) != 1 and self._machine_type in _PRINTERS_WITH_OWN_FEEDER:
             return
         box_no, _, slot_no = current_filament.partition('-')
         box_index, slot_index = as_int(box_no, -1), as_int(slot_no, -1)
-        if box_index == 0 and 0 <= slot_index < len(boxes[0].slots):
-            boxes[0].set_slot_loaded(slot_index)
+        if 0 <= box_index < len(boxes) and 0 <= slot_index < len(boxes[box_index].slots):
+            self._set_box_slot_loaded(boxes[box_index], slot_index)
 
     def _process_mqtt_update_file(
         self,
@@ -2777,6 +2837,19 @@ class AnycubicPrinter:
     @property
     def multi_color_box(self) -> list[AnycubicMultiColorBox] | None:
         return self._multi_color_box
+
+    @property
+    def declares_several_ace_units(self) -> bool:
+        """Whether the printer has more than one ACE unit, as far as is known.
+
+        The firmware list in a printer's own record names every unit even
+        though its `multi_color_box` names only the first, so it is the one
+        sign of a second unit that needs neither MQTT nor the printer list.
+        """
+        return (
+            len(self._multi_color_box_fw_version or []) > 1
+            or len(self._multi_color_box or []) > 1
+        )
 
     @property
     def connected_ace_units(self) -> int:

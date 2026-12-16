@@ -92,6 +92,7 @@ class AnycubicProject:
         "_total_time_minutes",
         "_total_time_dhm_str",
         "_print_time",
+        "_print_time_from_printer",
         "_slice_param",
         "_delete",
         "_auto_operation",
@@ -231,6 +232,10 @@ class AnycubicProject:
         self._monitor = monitor
         self._set_last_update_time(last_update_time)
         self._set_settings(settings)
+        # Whether the printer itself has reported the elapsed time of this
+        # job since it was loaded, as opposed to the cloud's account of it.
+        self._print_time_from_printer = False
+        self._prefer_reported_print_time()
         self._set_localtask(localtask)
         self._set_source(source)
         self._device_message = device_message
@@ -499,6 +504,62 @@ class AnycubicProject:
     def _set_print_time(self, print_time: int | str | None) -> None:
         self._print_time = int(print_time) if print_time is not None else None
 
+    def _reported_print_time(self) -> int | None:
+        """Elapsed minutes as the printer last reported them to the cloud.
+
+        A job record carries the printer's last report whole, as `settings`,
+        and beside it the cloud's own `print_time`. They normally agree. When
+        they don't it is the cloud's figure that is wrong: a six-hour job read
+        3358 minutes there from start to finish, while the printer counted up
+        to 369 (hass-anycubic #55).
+        """
+        value = self._settings.get('print_time')
+
+        if isinstance(value, bool):
+            return None
+
+        if isinstance(value, str):
+            value = value.strip()
+            if not value.isdigit():
+                return None
+
+        if not isinstance(value, (int, float, str)):
+            return None
+
+        minutes = int(value)
+
+        return minutes if minutes >= 0 else None
+
+    def _prefer_reported_print_time(self) -> None:
+        if (reported := self._reported_print_time()) is not None:
+            self._print_time = reported
+
+    def _take_cloud_print_time(self, update_project: AnycubicProject) -> None:
+        """Apply a cloud refresh's elapsed time without undoing the printer's.
+
+        Over MQTT the printer reports its elapsed time every minute, and each
+        cloud refresh then wrote the record's figure over it. With a stale
+        record the sensor flipped between the two for the whole print, and
+        was left on the stale one when the job ended and the printer went
+        quiet (hass-anycubic #55).
+
+        Once the printer has reported, only its own later report moves the
+        figure: the record's copy of that report where it is ahead (MQTT may
+        have dropped since), never the cloud's separate sum.
+        """
+        incoming = update_project._print_time
+
+        if not self._print_time_from_printer or self._print_time is None:
+            self._set_print_time(incoming)
+            return
+
+        if (
+            incoming is not None
+            and update_project._reported_print_time() is not None
+            and incoming > self._print_time
+        ):
+            self._set_print_time(incoming)
+
     def _set_delete(self, delete: int | str | None) -> None:
         self._delete = int(delete) if delete is not None else None
 
@@ -656,7 +717,7 @@ class AnycubicProject:
         self._set_slice_start_time(update_project._slice_start_time)
         self._set_slice_end_time(update_project._slice_end_time)
         self._set_total_time(update_project._total_time)
-        self._set_print_time(update_project._print_time)
+        self._take_cloud_print_time(update_project)
         self.set_slice_param(update_project._slice_param)
         self._set_delete(update_project._delete)
         self._auto_operation = update_project._auto_operation
@@ -732,6 +793,7 @@ class AnycubicProject:
 
         if 'print_time' in mqtt_data:
             self._print_time = int(mqtt_data['print_time'])
+            self._print_time_from_printer = True
 
         if 'progress' in mqtt_data:
             self._progress = int(mqtt_data['progress'])

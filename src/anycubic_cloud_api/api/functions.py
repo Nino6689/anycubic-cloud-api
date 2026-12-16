@@ -1936,6 +1936,38 @@ class AnycubicAPIFunctions(AnycubicAPIBase):
 
         return data
 
+    async def refresh_multi_color_boxes(
+        self,
+        printers: list[AnycubicPrinter],
+    ) -> int:
+        """Refresh every ACE unit of the given printers from the printer list.
+
+        A printer's own record names only its first ACE unit; the account's
+        printer list names them all (hass-anycubic #51). One request covers
+        every printer on the account. Returns how many printers had units to
+        take.
+        """
+        if not printers:
+            return 0
+
+        resp = await self._fetch_api_resp(endpoint=API_ENDPOINT.printer_get_printers)
+        rows = resp.get('data') if isinstance(resp, dict) else None
+
+        if not isinstance(rows, list):
+            return 0
+
+        by_id = {
+            str(row.get('id')): row
+            for row in rows
+            if isinstance(row, dict)
+        }
+
+        return sum(
+            1
+            for printer in printers
+            if printer.update_from_printer_list_json(by_id.get(str(printer.id)))
+        )
+
     async def printer_status_for_id(
         self,
         printer_id: int,

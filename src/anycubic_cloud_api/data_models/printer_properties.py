@@ -884,6 +884,11 @@ class AnycubicMultiColorBox:
         return self._loaded_slot
 
     @property
+    def loaded_slot_from_printer(self) -> bool:
+        """Whether the loaded slot is the printer's own word, not the cloud's record."""
+        return self._slot_from_printer
+
+    @property
     def box_id(self) -> int:
         return self._id
 
