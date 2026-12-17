@@ -236,6 +236,7 @@ class AnycubicProject:
         # job since it was loaded, as opposed to the cloud's account of it.
         self._print_time_from_printer = False
         self._prefer_reported_print_time()
+        self._drop_impossible_cloud_print_time()
         self._set_localtask(localtask)
         self._set_source(source)
         self._device_message = device_message
@@ -533,6 +534,34 @@ class AnycubicProject:
     def _prefer_reported_print_time(self) -> None:
         if (reported := self._reported_print_time()) is not None:
             self._print_time = reported
+
+    def _drop_impossible_cloud_print_time(self) -> None:
+        """Forget a cloud elapsed time longer than the job has existed.
+
+        Until the printer reports, the cloud's `print_time` is all a job
+        record has, and on a Kobra S1 it is no elapsed time at all: a job
+        four minutes in, still heating, read 967; finished jobs read 1571
+        and 3358 against 378 and 369 minutes from creation to end
+        (hass-anycubic #55). No job prints for longer than it has existed,
+        so a figure past that is unknown rather than shown. The printer's own
+        report is taken as it comes; a job with no creation time (LAN) is
+        left alone.
+        """
+        if self._print_time is None or self._reported_print_time() is not None:
+            return
+
+        created = self._create_time
+
+        if not created or created <= 0:
+            return
+
+        end = self._end_time
+        until = end if end and end > created else int(time.time())
+        # A minute for rounding and two for the clocks of server and host.
+        ceiling = max(0, until - created) // 60 + 3
+
+        if self._print_time > ceiling:
+            self._print_time = None
 
     def _take_cloud_print_time(self, update_project: AnycubicProject) -> None:
         """Apply a cloud refresh's elapsed time without undoing the printer's.
