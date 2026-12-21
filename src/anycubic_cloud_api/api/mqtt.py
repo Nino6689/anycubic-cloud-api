@@ -45,6 +45,7 @@ from ..helpers.helpers import (
     redact_for_log,
     redact_part_from_mqtt_topic,
 )
+from ..helpers.tls import check_host_names_after_handshake
 from .functions import AnycubicAPIFunctions
 
 if TYPE_CHECKING:
@@ -264,9 +265,8 @@ class AnycubicMQTTAPI(AnycubicAPIFunctions):
             self._log_to_error(f"Anycubic MQTT unable to start, no certificate found in root: {ssl_root}.")
             raise AnycubicMQTTClientError(ErrorsMQTTClient.cert_missing)
 
-        # Anycubic's broker is a fixed cloud endpoint, so verify it properly.
-        # PROTOCOL_TLS_CLIENT enables certificate verification and hostname
-        # checking by default; both are set explicitly below to make that clear.
+        # Anycubic's broker is a fixed cloud endpoint, so verify it properly:
+        # the chain against Anycubic's own root, and the host name (below).
         ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
 
@@ -285,8 +285,14 @@ class AnycubicMQTTAPI(AnycubicAPIFunctions):
         # China's broker presents a certificate that does not name its host;
         # trust there is the pinned private CA + client certificate, so only
         # the hostname comparison is waived, never the chain verification.
-        ssl_context.check_hostname = self._endpoints.mqtt_verify_hostname
+        # Elsewhere the name is checked after the handshake rather than by
+        # OpenSSL: the international broker's certificate names its host only
+        # in the common name, which OpenSSL 4 no longer reads (helpers/tls.py).
         ssl_context.verify_mode = ssl.CERT_REQUIRED
+        if self._endpoints.mqtt_verify_hostname:
+            check_host_names_after_handshake(ssl_context)
+        else:
+            ssl_context.check_hostname = False
 
         # Pin Anycubic's own root CA -- their broker certificate is issued by a
         # private CA and is not present in any public trust store.

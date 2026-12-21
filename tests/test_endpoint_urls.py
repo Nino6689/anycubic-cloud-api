@@ -192,12 +192,17 @@ class TestFailedConnectIsNotStarted:
 
         api = mqtt_mod.AnycubicMQTTAPI.__new__(mqtt_mod.AnycubicMQTTAPI)
         api._log_to_error = MagicMock()
+        import ssl as _ssl
+
+        from anycubic_cloud_api.helpers.tls import NameCheckedSSLSocket
         for flag in (True, False):
             api._endpoints = MagicMock()
             api._endpoints.mqtt_verify_hostname = flag
             ctx = api._mqtt_build_ssl_context()
-            assert ctx.check_hostname is flag
-            import ssl as _ssl
+            # The name is checked by the socket after the handshake, not by
+            # OpenSSL (which no longer reads the common name from OpenSSL 4).
+            assert ctx.check_hostname is False
+            assert (ctx.sslsocket_class is NameCheckedSSLSocket) is flag
             assert ctx.verify_mode is _ssl.CERT_REQUIRED
 
 
