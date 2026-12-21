@@ -2011,14 +2011,28 @@ class AnycubicAPIFunctions(AnycubicAPIBase):
         if raw_data:
             return resp
 
+        printer_data = resp.get('data') if isinstance(resp, dict) else None
+
+        if not isinstance(printer_data, dict):
+            # The cloud answered, but with no printer: `"data": null` for an
+            # id the account no longer has, which is what a printer added to
+            # the account again gets (a new id). Reading that None raised
+            # "'NoneType' object has no attribute 'get'", reported as a
+            # printer the integration could not read (hass-anycubic #59).
+            # No printer is the honest answer.
+            self._log_to_warn(
+                f"The Anycubic cloud returned no printer for id {printer_id}: {resp}"
+            )
+            return None
+
         if update_object is not None:
-            update_object.update_from_info_json(resp['data'])
+            update_object.update_from_info_json(printer_data)
             return None
 
         try:
             data = AnycubicPrinter.from_info_json(
                 self,
-                resp['data'],
+                printer_data,
                 ignore_init_errors=ignore_init_errors,
             )
 

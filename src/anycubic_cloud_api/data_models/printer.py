@@ -834,7 +834,11 @@ class AnycubicPrinter:
         ignore_init_errors: bool = False,
     ) -> AnycubicPrinter:
         try:
-            extra_data = data.get('base', {})
+            # A printer without a `base` block comes back as `"base": null`,
+            # not without the key, and `.get('base', {})` handed that None
+            # on, so setup failed with "'NoneType' object has no attribute
+            # 'get'" (hass-anycubic #59).
+            extra_data = data.get('base') or {}
             return cls(
                 api_parent=api_parent,
                 id=data['id'],
@@ -873,7 +877,7 @@ class AnycubicPrinter:
         if str(self._id) != str(data['id']):
             return
 
-        extra_data = data.get('base', {})
+        extra_data = data.get('base') or {}
 
         self._name = data['name']
         self._key = data['key']
@@ -2988,9 +2992,29 @@ class AnycubicPrinter:
         # still marking the feeding slot's own status as loaded. Observed on a
         # Kobra S1 printing from slot 3. Without this the filament used by such
         # a job cannot be charged to any spool.
-        for spool in box.slots or []:
-            if spool is not None and spool.spool_loaded:
-                return int(spool.slot_index)
+        #
+        # It only says which slot feeds when one slot alone says so. An ACE 2
+        # Pro marks every slot holding a reel with the same status, so on a
+        # Kobra 4 with two units this read "the first unit's slot 1" whenever
+        # that unit was idle: while the second fed, both units seemed loaded
+        # and nothing was charged, and between colours the first unit's reel
+        # was charged instead (hass-anycubic #51). And another unit that
+        # names its own loaded slot is the one feeding: every unit feeds the
+        # one nozzle.
+        if any(
+            other is not box and other.loaded_slot >= 0
+            for other in self._multi_color_box or []
+        ):
+            return None
+
+        loaded = [
+            spool
+            for spool in box.slots or []
+            if spool is not None and spool.spool_loaded
+        ]
+
+        if len(loaded) == 1:
+            return int(loaded[0].slot_index)
 
         return None
 

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 
 [[package]]
@@ -135,7 +135,7 @@ wheels = [
 
 [[package]]
 name = "anycubic-cloud-api"
-version = "0.4.5"
+version = "0.4.41"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
