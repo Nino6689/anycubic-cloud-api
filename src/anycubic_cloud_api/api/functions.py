@@ -446,7 +446,13 @@ class AnycubicAPIFunctions(AnycubicAPIBase):
         data: str | None = resp['data'].get('msgid')
 
         if data is None:
-            self._log_to_error(f"Empty reply when sending order to Anycubic Cloud, message: {error_message}")
+            if resp.get('code') == 1:
+                # The cloud accepted the order ("Operation successful") but
+                # sent no order id back, as it does for some orders at the
+                # start of a job. Nothing went wrong (#58).
+                self._log_to_debug(f"Anycubic Cloud accepted the order without an order id, message: {error_message}")
+            else:
+                self._log_to_error(f"Empty reply when sending order to Anycubic Cloud, message: {error_message}")
 
         return data
 
