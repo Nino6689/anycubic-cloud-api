@@ -2439,8 +2439,12 @@ class AnycubicAPIFunctions(AnycubicAPIBase):
         light_on: bool,
         brightness: int | None = None,
         project: AnycubicProject | None = None,
+        light_type: int | None = None,
     ) -> None:
-        """Turn the printer light on/off. Response is sent via MQTT."""
+        """Turn a light on/off. Response is sent via MQTT.
+
+        ``light_type`` None is the printer light, the lowest type it reports.
+        """
 
         if not printer:
             return None
@@ -2452,6 +2456,7 @@ class AnycubicAPIFunctions(AnycubicAPIBase):
             printer=printer,
             project=project,
             light_on=light_on,
+            light_type=light_type,
             brightness=brightness,
         )
 

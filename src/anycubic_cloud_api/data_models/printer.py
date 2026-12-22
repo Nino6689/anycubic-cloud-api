@@ -2674,6 +2674,25 @@ class AnycubicPrinter:
         return sorted(self._lights.keys())[0]
 
     @property
+    def light_types(self) -> list[int]:
+        """Every light type this printer has reported, lowest first.
+
+        A Kobra X reports two: 1, the head light, and 3, the camera light
+        (#63). ``light_type`` stays the lowest, the light that has always
+        been the printer light.
+        """
+        return sorted(self._lights.keys())
+
+    def light_is_on_for_type(self, light_type: int) -> bool | None:
+        """Whether the light of this type is on, or None if it hasn't said."""
+        light = self._lights.get(int(light_type))
+
+        if light is None:
+            return None
+
+        return bool(light['status'])
+
+    @property
     def has_controllable_light(self) -> bool:
         return bool(self._lights)
 
@@ -3650,11 +3669,14 @@ class AnycubicPrinter:
         self,
         light_on: bool,
         brightness: int | None = None,
+        light_type: int | None = None,
     ) -> None:
+        """Switch a light. ``light_type`` None is the printer light."""
         return await self._api_parent.set_printer_light(
             self,
             light_on=light_on,
             brightness=brightness,
+            light_type=light_type,
         )
 
     async def multi_color_box_switch_on_auto_feed(
